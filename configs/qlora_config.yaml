@@ -3,7 +3,7 @@ output_dir: artifacts/run
 adapter_dir: artifacts/adapter
 model:
   id: Qwen/Qwen2.5-0.5B-Instruct
-  revision: main
+  revision: 7ae557604adf67be50417f59c2c2f167def9a775
   compute_dtype: bfloat16
 lora:
   r: 16

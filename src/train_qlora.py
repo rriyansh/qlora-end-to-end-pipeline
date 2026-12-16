@@ -65,7 +65,7 @@ def load_quantized(cfg, revision):
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     model = AutoModelForCausalLM.from_pretrained(cfg.model.id, **args, torch_dtype=dtype,
-                                               quantization_config=quant,
+                                               quantization_config=quant, use_safetensors=True,
                                                device_map={"": torch.cuda.current_device()})
     return model, tokenizer
 

@@ -92,6 +92,8 @@ def evaluate(cfg, adapter, destination):
             raise ValueError(f"{split} data drifted since training")
         if holdout_ids & {row["id"] for row in load_split(cfg, split)}:
             raise ValueError(f"Held-out test IDs overlap with {split}")
+    # Check the safe-format weights before invoking PEFT; never allow a .bin fallback.
+    adapter_sha = digest(adapter / "adapter_model.safetensors")
     model, tokenizer = load_quantized(cfg, revision)
     adapted = PeftModel.from_pretrained(model, str(adapter), is_trainable=False, local_files_only=True)
     args = (tokenizer, rows, cfg.train.max_length, cfg.evaluation.max_new_tokens)
@@ -113,7 +115,7 @@ def evaluate(cfg, adapter, destination):
         return result
 
     report = {"split": "test", "base_model": cfg.model.id, "base_revision": revision,
-              "adapter_sha256": digest(adapter / "adapter_model.safetensors"),
+              "adapter_sha256": adapter_sha,
               "test_sha256": digest(Path(cfg.dataset_dir) / "test.jsonl"),
               "generation": {"strategy": "greedy", "max_new_tokens": cfg.evaluation.max_new_tokens},
               "overall": combined(predictions), "by_category": {k: combined(v) for k, v in sorted(grouped.items())},
