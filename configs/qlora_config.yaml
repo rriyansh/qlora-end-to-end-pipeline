@@ -1,0 +1,23 @@
+dataset_dir: data/clean
+output_dir: artifacts/run
+adapter_dir: artifacts/adapter
+model:
+  id: Qwen/Qwen2.5-0.5B-Instruct
+  revision: main
+  compute_dtype: bfloat16
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+train:
+  seed: 42
+  max_length: 512
+  learning_rate: 0.0002
+  epochs: 1.0
+  gradient_accumulation: 8
+  save_steps: 25
+  batch_size: 1
+  scheduler: cosine
+evaluation:
+  max_new_tokens: 128
