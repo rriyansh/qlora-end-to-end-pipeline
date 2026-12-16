@@ -1,0 +1,143 @@
+"""Generate and score held-out continuations with and without a LoRA adapter."""
+
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
+import sys
+import unicodedata
+
+from src.training_config import digest, load_config, load_split, write_json
+from src.train_qlora import load_quantized
+
+
+def normalize(value):
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def is_structured(value):
+    try:
+        return isinstance(json.loads(value), (list, dict))
+    except ValueError:
+        return False
+
+
+def score(reference, prediction):
+    ref, pred = normalize(reference), normalize(prediction)
+    a, b = (Counter(re.findall(r"\w+|[^\w\s]", x)) for x in (ref, pred))
+    overlap = sum((a & b).values())
+    denom = sum(a.values()) + sum(b.values())
+    result = {"exact_match": float(ref == pred), "token_f1": 2 * overlap / denom if denom else 1.0}
+    if is_structured(reference):
+        valid = is_structured(prediction)
+        result["valid_json"] = float(valid)
+        # Unlike direct dict comparison, serialization distinguishes true from 1.
+        result["json_exact_match"] = float(valid and
+            json.dumps(json.loads(reference), sort_keys=True) == json.dumps(json.loads(prediction), sort_keys=True))
+    return result
+
+
+def summarize(scores):
+    metrics = defaultdict(list)
+    for row in scores:
+        for key, value in row.items():
+            metrics[key].append(value)
+    return {"examples": len(scores), **{k: {"mean": sum(v) / len(v), "n": len(v)} for k, v in metrics.items()}}
+
+
+def generate(model, tokenizer, rows, max_length, max_new_tokens):
+    import torch
+
+    model.eval()
+    for row in rows:
+        prompt = tokenizer.apply_chat_template(row["messages"][:-1], tokenize=True,
+                                              add_generation_prompt=True, return_dict=True,
+                                              return_tensors="pt")
+        tokens = prompt["input_ids"].shape[-1]
+        if tokens >= max_length:
+            raise ValueError(f"{row['id']}: test prompt leaves no room for a continuation")
+        context_limit = getattr(model.config, "max_position_embeddings", max_length + max_new_tokens)
+        available = min(max_new_tokens, context_limit - tokens)
+        if available < 1:
+            raise ValueError(f"{row['id']}: test prompt exceeds the model context window")
+        inputs = {k: v.to(model.get_input_embeddings().weight.device) for k, v in prompt.items()}
+        with torch.inference_mode():
+            out = model.generate(**inputs, do_sample=False, max_new_tokens=available,
+                                 pad_token_id=tokenizer.pad_token_id, temperature=None,
+                                 top_p=None, top_k=None)
+        yield tokenizer.decode(out[0, tokens:], skip_special_tokens=True).strip()
+
+
+def evaluate(cfg, adapter, destination):
+    from peft import PeftModel
+
+    adapter = Path(adapter)
+    destination = Path(destination)
+    if any(destination.resolve().is_relative_to(root.resolve())
+           for root in (adapter, Path(cfg.dataset_dir))):
+        raise ValueError("report must be outside the adapter and dataset directories")
+    meta = json.loads((adapter / "provenance.json").read_text(encoding="utf-8"))
+    if (meta["model_id"] != cfg.model.id or
+            meta["config"]["model"]["compute_dtype"] != cfg.model.compute_dtype):
+        raise ValueError("Evaluation base model/dtype differs from adapter provenance")
+    revision = meta["model_revision"]
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Adapter provenance must specify an immutable model revision")
+    rows = load_split(cfg, "test")
+    holdout_ids = {row["id"] for row in rows}
+    for split in ("train", "validation"):
+        path = Path(cfg.dataset_dir) / f"{split}.jsonl"
+        if digest(path) != meta["dataset_sha256"][split]:
+            raise ValueError(f"{split} data drifted since training")
+        if holdout_ids & {row["id"] for row in load_split(cfg, split)}:
+            raise ValueError(f"Held-out test IDs overlap with {split}")
+    # Check the safe-format weights before invoking PEFT; never allow a .bin fallback.
+    adapter_sha = digest(adapter / "adapter_model.safetensors")
+    model, tokenizer = load_quantized(cfg, revision)
+    adapted = PeftModel.from_pretrained(model, str(adapter), is_trainable=False, local_files_only=True)
+    args = (tokenizer, rows, cfg.train.max_length, cfg.evaluation.max_new_tokens)
+    with adapted.disable_adapter():
+        baseline = list(generate(adapted, *args))
+    improved = list(generate(adapted, *args))
+    predictions, grouped = [], defaultdict(list)
+    for row, base, tuned in zip(rows, baseline, improved, strict=True):
+        target = row["messages"][-1]["content"]
+        pair = {"id": row["id"], "category": row["category"], "base_output": base, "adapter_output": tuned,
+                "base": score(target, base), "adapter": score(target, tuned)}
+        predictions.append(pair)
+        grouped[row["category"]].append(pair)
+
+    def combined(items):
+        result = {k: summarize([p[k] for p in items]) for k in ("base", "adapter")}
+        result["delta"] = {k: result["adapter"][k]["mean"] - result["base"][k]["mean"]
+                           for k in result["base"] if k != "examples"}
+        return result
+
+    report = {"split": "test", "base_model": cfg.model.id, "base_revision": revision,
+              "adapter_sha256": adapter_sha,
+              "test_sha256": digest(Path(cfg.dataset_dir) / "test.jsonl"),
+              "generation": {"strategy": "greedy", "max_new_tokens": cfg.evaluation.max_new_tokens},
+              "overall": combined(predictions), "by_category": {k: combined(v) for k, v in sorted(grouped.items())},
+              "predictions": predictions}
+    write_json(destination, report)
+    print(f"Test evaluation ({len(rows)} examples) saved to {destination}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Compare a quantized base model and its adapter on held-out test")
+    parser.add_argument("--config", default="configs/qlora_config.yaml")
+    parser.add_argument("--adapter")
+    parser.add_argument("--output", default="eval_report.json")
+    args = parser.parse_args(argv)
+    try:
+        cfg = load_config(args.config)
+        evaluate(cfg, args.adapter or cfg.adapter_dir, args.output)
+    except (OSError, KeyError, ValueError, RuntimeError, ImportError) as exc:
+        print(f"Evaluation failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
