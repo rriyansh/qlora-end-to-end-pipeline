@@ -1,0 +1,3 @@
+-r requirements-hub.txt
+-r requirements-smoke.txt
+pytest==8.3.5
