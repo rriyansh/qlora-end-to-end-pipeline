@@ -17,6 +17,7 @@ CONFIG = Path(__file__).resolve().parents[1] / "configs" / "qlora_config.yaml"
 def test_config_validates_unknown_keys_wrong_types_and_precision():
     config = load_config(CONFIG)
     assert config.model.compute_dtype == "bfloat16"
+    assert len(config.model.revision) == 40
     assert config.train.scheduler == "cosine"
     raw = config.model_dump()
     raw["train"]["batch_size"] = "2"
@@ -132,6 +133,9 @@ def test_evaluation_uses_only_holdout_for_comparison(tmp_path, monkeypatch):
     assert calls == [False, True]
     assert report["split"] == "test"
     assert report["overall"]["delta"]["exact_match"] == 1
+    (adapter / "adapter_model.safetensors").unlink()
+    with pytest.raises(FileNotFoundError, match="adapter_model.safetensors"):
+        evaluator.evaluate(cfg, adapter, output)
     (data / "test.jsonl").write_text(json.dumps(row("train")) + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match="overlap"):
         evaluator.evaluate(cfg, adapter, output)
