@@ -4,6 +4,15 @@ Build a reproducible synthetic dataset, train a personal thinking partner with Q
 
 **Start with [the Personal AI guide](docs/PERSONAL_AI_GUIDE.md).** It covers the architecture, file map, model choice, security boundaries, and exact commands. See [SECURITY.md](SECURITY.md) before adding your own conversations or loading model artifacts.
 
+## Technology stack
+
+| Layer | Implementation |
+| --- | --- |
+| Data preparation | Python, Pydantic and PyYAML validate synthetic chat examples and configuration. The [Jupyter notebook](notebooks/personal_dataset.ipynb) walks through cleaning and dataset splits on CPU. |
+| Optional dataset publishing | Hugging Face Datasets and Hub tooling are in [the Hub requirements](requirements-hub.txt). Preparing data locally does not publish it; uploading a dataset is a separate operation. |
+| Training | PyTorch and Transformers load the [pinned Qwen2.5-0.5B-Instruct baseline](configs/personal_qlora.yaml). The [training environment](requirements-train.txt) adds TRL, PEFT, Accelerate, and bitsandbytes for CUDA QLoRA. A CPU smoke run is not a 4-bit GPU training run. |
+| Evaluation | [The evaluator](src/evaluate.py) compares baseline and adapter behavior on held-out examples. Reported checks and reviewer scores do not on their own establish real-world model quality. |
+
 ## Choose a path
 
 | Goal | Start here |
