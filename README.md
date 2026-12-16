@@ -15,3 +15,14 @@ Build a reproducible synthetic dataset, train a personal thinking partner with Q
 | Reproduce the original synthetic pipeline | [Original workflow](docs/PERSONAL_AI_GUIDE.md#original-general-purpose-pipeline). See also the [full synthetic pipeline guide](docs/SYNTHETIC_PIPELINE.md). Keep its dataset separate from the personal holdout. |
 
 The examples are fictional, not human-approved gold or a multilingual coverage claim. The repository does not upload personal data or serve a public chatbot by default. A GPU run and a reviewed comparison are required before claiming the adapter improves the model.
+
+### Check data on your laptop before training
+
+From the repository root, after preparing the JSONL splits:
+
+```bash
+python -m pip install -r requirements.txt
+python -m src.train_qlora --config configs/qlora_config.yaml --validate-data
+```
+
+Use your personal training YAML instead if it points to a different dataset directory. This checks the YAML and the chat records in all three splits, detects ID and prompt overlap and scenario groups shared across splits, and prints the row counts. It performs no downloads, writes, tokenization, or model calls, and does not require PyTorch or CUDA. A passing result is not a training smoke test; use `--dry-run` separately for that.

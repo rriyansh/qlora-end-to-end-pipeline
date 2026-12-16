@@ -1,0 +1,65 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def dataset(tmp_path):
+    config = yaml.safe_load((ROOT / "configs" / "qlora_config.yaml").read_text(encoding="utf-8"))
+    for key in ("dataset_dir", "output_dir", "adapter_dir"):
+        config[key] = str(tmp_path / key)
+    directory = Path(config["dataset_dir"])
+    directory.mkdir()
+    config_path = tmp_path / "test.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    for name in ("train", "validation", "test"):
+        row = {
+            "id": name, "category": "example", "group": name,
+            "messages": [{"role": "user", "content": f"Explain {name}"},
+                         {"role": "assistant", "content": "An example answer"}],
+        }
+        (directory / f"{name}.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    return config_path, directory
+
+
+def validate(config_path, *args):
+    return subprocess.run(
+        [sys.executable, "-m", "src.train_qlora", "--config", str(config_path), "--validate-data", *args],
+        text=True, capture_output=True, cwd=ROOT, timeout=15,
+    )
+
+
+def test_preflight_reports_all_splits_without_artifacts(dataset):
+    config_path, directory = dataset
+    result = validate(config_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Training data validated: train=1, validation=1, test=1"
+    assert not (directory.parent / "output_dir").exists()
+    assert not (directory.parent / "adapter_dir").exists()
+
+
+def test_preflight_rejects_leakage_in_held_out_test_split(dataset):
+    config_path, directory = dataset
+    test_file = directory / "test.jsonl"
+    row = json.loads(test_file.read_text(encoding="utf-8"))
+    row["messages"][0]["content"] = " explain  TRAIN "
+    test_file.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    result = validate(config_path)
+    assert result.returncode == 1
+    assert "normalized prompt overlap: train and test" in result.stderr
+    assert not result.stdout
+
+
+def test_preflight_rejects_other_modes_and_resume(dataset):
+    config_path, _ = dataset
+    assert validate(config_path, "--dry-run").returncode == 2
+    result = validate(config_path, "--resume-from-checkpoint", "checkpoint-1")
+    assert result.returncode == 1
+    assert "--validate-data cannot resume training" in result.stderr

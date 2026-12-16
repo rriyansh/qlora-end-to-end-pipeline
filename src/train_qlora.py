@@ -153,11 +153,22 @@ def train_model(cfg, train, validation, resume):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Train a CUDA QLoRA adapter or run an offline CPU smoke")
     parser.add_argument("--config", default="configs/qlora_config.yaml")
-    parser.add_argument("--dry-run", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--validate-data", action="store_true",
+                      help="Check config and all dataset splits without model dependencies or writes")
     parser.add_argument("--resume-from-checkpoint")
     args = parser.parse_args(argv)
     try:
         cfg = load_config(args.config)
+        if args.validate_data:
+            if args.resume_from_checkpoint:
+                raise ValueError("--validate-data cannot resume training")
+            splits = {name: load_split(cfg, name) for name in ("train", "validation", "test")}
+            assert_disjoint(splits)
+            counts = ", ".join(f"{name}={len(rows)}" for name, rows in splits.items())
+            print(f"Training data validated: {counts}")
+            return 0
         train, validation = (load_split(cfg, name) for name in ("train", "validation"))
         assert_disjoint({"train": train, "validation": validation})
         if args.dry_run:
