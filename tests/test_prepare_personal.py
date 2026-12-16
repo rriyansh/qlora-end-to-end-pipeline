@@ -78,7 +78,7 @@ def test_sft_history_is_context_only():
                *messages("First question"), *messages("Second question")]
 
     class Tokenizer:
-        def apply_chat_template(self, values, *, tokenize, add_generation_prompt):
+        def apply_chat_template(self, values, *, tokenize, add_generation_prompt, return_dict=False):
             assert tokenize
             assert values == (history[:-1] if add_generation_prompt else history)
             return [1, 2] if add_generation_prompt else [1, 2, 3]

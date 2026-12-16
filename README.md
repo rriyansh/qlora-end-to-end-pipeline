@@ -9,7 +9,7 @@ Build a reproducible synthetic dataset, train a personal thinking partner with Q
 | Goal | Start here |
 | --- | --- |
 | Learn how chat datasets are built and cleaned | [Jupyter notebook](notebooks/personal_dataset.ipynb) and [raw JSONL](notebooks/examples.jsonl). Run all cells; no GPU or credentials are needed. |
-| Run local checks on an Intel Mac | [Data prep and CPU smoke](docs/PERSONAL_AI_GUIDE.md#1-prepare-and-validate-on-cpu). CPU smoke validates interfaces, not QLoRA. |
+| Run local checks on an Intel Mac | [Data prep and notebook](docs/PERSONAL_AI_GUIDE.md#1-prepare-and-validate-on-cpu). The model smoke was verified on Linux CPU. |
 | Train a personal adapter | [CUDA training](docs/PERSONAL_AI_GUIDE.md#2-train-on-an-nvidia-gpu). Start with the pinned Qwen2.5-0.5B-Instruct model. |
 | Compare base and adapter on unseen examples | [Evaluation and review](docs/PERSONAL_AI_GUIDE.md#3-evaluate-and-benchmark). Use a human-scored review before drawing conclusions about behavior. |
 | Reproduce the original synthetic pipeline | [Original workflow](docs/PERSONAL_AI_GUIDE.md#original-general-purpose-pipeline). See also the [full synthetic pipeline guide](docs/SYNTHETIC_PIPELINE.md). Keep its dataset separate from the personal holdout. |

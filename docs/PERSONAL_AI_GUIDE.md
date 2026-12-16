@@ -82,7 +82,7 @@ The reported Qwen tokenizer fit check used the pinned 0.5B tokenizer: train 106â
 
 ## 2. Train on an NVIDIA GPU
 
-On a Linux GPU host (for example, Ubuntu), create a fresh venv. Check `nvidia-smi` and install the [PyTorch CUDA wheel](https://pytorch.org/get-started/previous-versions/) compatible with the installed driver. The example below uses the CUDA 12.4 wheel. Install only a CUDA build in this environment.
+On a Linux GPU host (for example, Ubuntu), create a fresh venv. Check `nvidia-smi` and install the [PyTorch CUDA wheel](https://pytorch.org/get-started/previous-versions/) compatible with the installed driver. The isolated lab example below uses the CUDA 12.4 wheel. The pinned Torch version has known upstream advisories and no CUDA run was performed here. Do not use this environment with untrusted input or sensitive data; qualify a supported build before production. Install only a CUDA build in this environment.
 
 ```bash
 nvidia-smi
