@@ -1,0 +1,23 @@
+dataset_dir: data/personal
+output_dir: artifacts/personal-run
+adapter_dir: artifacts/personal-adapter
+model:
+  id: Qwen/Qwen2.5-0.5B-Instruct
+  revision: 7ae557604adf67be50417f59c2c2f167def9a775
+  compute_dtype: bfloat16
+lora:
+  r: 8
+  alpha: 16
+  dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+train:
+  seed: 42
+  max_length: 512
+  learning_rate: 0.0002
+  epochs: 1.0
+  gradient_accumulation: 4
+  save_steps: 10
+  batch_size: 1
+  scheduler: cosine
+evaluation:
+  max_new_tokens: 128

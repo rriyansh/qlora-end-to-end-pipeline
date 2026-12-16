@@ -1,0 +1,177 @@
+"""Strict fit/evaluation configuration and local artifact I/O."""
+
+import hashlib
+import json
+import re
+import unicodedata
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Model(Strict):
+    id: str = Field(min_length=1)
+    revision: str = Field(min_length=1)
+    compute_dtype: Literal["bfloat16", "float16"] = "bfloat16"
+
+
+class Lora(Strict):
+    r: int = Field(gt=0)
+    alpha: int = Field(gt=0)
+    dropout: float = Field(ge=0, lt=1)
+    target_modules: list[str] = Field(min_length=1)
+
+
+class Train(Strict):
+    seed: int = Field(ge=0, le=2**32 - 1)
+    max_length: int = Field(ge=32, le=8192)
+    learning_rate: float = Field(gt=0, lt=1)
+    epochs: float = Field(gt=0)
+    gradient_accumulation: int = Field(gt=0)
+    save_steps: int = Field(gt=0)
+    batch_size: int = Field(gt=0)
+    scheduler: Literal["cosine"] = "cosine"
+
+
+class Evaluation(Strict):
+    max_new_tokens: int = Field(ge=1, le=1024)
+
+
+class Config(Strict):
+    dataset_dir: str = Field(min_length=1)
+    output_dir: str = Field(min_length=1)
+    adapter_dir: str = Field(min_length=1)
+    model: Model
+    lora: Lora
+    train: Train
+    evaluation: Evaluation
+
+
+def load_config(path):
+    try:
+        cfg = Config.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path}: invalid YAML") from exc
+    directories = [Path(name).resolve() for name in (cfg.dataset_dir, cfg.output_dir, cfg.adapter_dir)]
+    if len(set(directories)) != len(directories):
+        raise ValueError("dataset_dir, output_dir and adapter_dir must be distinct")
+    return cfg
+
+
+def digest(path):
+    sha = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+
+MEANINGFUL_SPLITS = ("train", "validation", "test")
+CHAT_MARKER = re.compile(r"<\|[^<>]{1,80}\|>|\[/?INST\]|<</?SYS>>", re.I)
+BIDI_CONTROLS = frozenset(map(chr, (0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A))))
+
+
+def json_checked(text):
+    def pairs(items):
+        value = {}
+        for key, entry in items:
+            if key in value:
+                raise ValueError("duplicate JSON key")
+            value[key] = entry
+        return value
+
+    def bad_number(_):
+        raise ValueError("non-finite JSON number")
+
+    return json.loads(text, object_pairs_hook=pairs, parse_constant=bad_number)
+
+
+def normalize_key(value):
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def check_messages(messages, *, allow_system=True):
+    if not isinstance(messages, list) or not 2 <= len(messages) <= 33:
+        raise ValueError("expected 1–16 user/assistant turns")
+    first = messages[0]
+    start = int(allow_system and isinstance(first, dict) and first.get("role") == "system")
+    if (len(messages) - start) % 2:
+        raise ValueError("messages must end with an assistant response")
+    for i, message in enumerate(messages):
+        role = "system" if i < start else ("user" if (i - start) % 2 == 0 else "assistant")
+        if not isinstance(message, dict) or set(message) != {"role", "content"} or message["role"] != role:
+            raise ValueError(f"message {i + 1}: expected {role} role")
+        content = message["content"]
+        if not isinstance(content, str) or not content.strip() or len(content) > 16_384:
+            raise ValueError(f"message {i + 1}: invalid content length")
+        if (CHAT_MARKER.search(content)
+                or any(ch in BIDI_CONTROLS or (unicodedata.category(ch) in {"Cc", "Cs"} and ch not in "\n\r\t")
+                       for ch in content)):
+            raise ValueError(f"message {i + 1}: reserved marker or control character")
+
+
+def assert_disjoint(splits, *, unique_prompts=False):
+    identifiers, groups, prompts = {}, {}, {}
+    for split, rows in splits.items():
+        for row in rows:
+            identity = normalize_key(row["id"])
+            if identity in identifiers:
+                raise ValueError(f"record ID overlap: {identifiers[identity]} and {split}")
+            identifiers[identity] = split
+            if "group" in row:
+                group = normalize_key(row["group"])
+                if group in groups and groups[group] != split:
+                    raise ValueError(f"scenario group overlap: {groups[group]} and {split}")
+                groups[group] = split
+            prompt = tuple((m["role"], normalize_key(m["content"])) for m in row["messages"][:-1]
+                           if m["role"] != "system")
+            if prompt in prompts and (prompts[prompt] != split or unique_prompts):
+                raise ValueError(f"normalized prompt overlap: {prompts[prompt]} and {split}")
+            prompts[prompt] = split
+
+
+def load_split(config, split):
+    if split not in MEANINGFUL_SPLITS:
+        raise ValueError(f"unknown split: {split}")
+    path = Path(config.dataset_dir) / f"{split}.jsonl"
+    rows, ids = [], set()
+    with path.open(encoding="utf-8") as stream:
+        for number, line in enumerate(stream, 1):
+            try:
+                row = json_checked(line)
+                identity, category, messages = row["id"], row["category"], row["messages"]
+                if (not isinstance(identity, str) or not identity.strip()
+                        or normalize_key(identity) in ids or not isinstance(category, str)
+                        or not category.strip()):
+                    raise ValueError("invalid or duplicate id or category")
+                for key in ("group", "language", "behavior"):
+                    if key in row and (not isinstance(row[key], str) or not row[key].strip()):
+                        raise ValueError("invalid optional metadata")
+                check_messages(messages)
+                ids.add(normalize_key(identity))
+                rows.append(row)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"{path}:{number}: invalid chat record") from exc
+    if not rows:
+        raise ValueError(f"{path}: empty split")
+    return rows
+
+def write_json(path, payload):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+        name = Path(tmp.name)
+        try:
+            json.dump(payload, tmp, indent=2, ensure_ascii=False, allow_nan=False)
+            tmp.write("\n")
+            tmp.close()
+            name.replace(path)
+        finally:
+            name.unlink(missing_ok=True)
