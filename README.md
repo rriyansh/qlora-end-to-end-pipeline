@@ -53,7 +53,7 @@ huggingface-cli login
 python -m src.push_to_hub --data-dir data/clean --repo-id "$HF_REPO_ID"
 ```
 
-The default is private. Add `--public` only after reviewing an intentionally public dataset. An existing repository must match the requested visibility. The tool commits all three Parquet files and the card atomically after ensuring the repo exists. Open the Dataset Viewer for `https://huggingface.co/datasets/<your-namespace>/qlora-end-to-end-dataset` and verify **train**, **validation** and **test**. This URL is a template until publication is verified; upload success does not guarantee the Viewer has indexed the commit yet.
+The default is private. Add `--public` only after reviewing an intentionally public dataset. An existing repository must match the requested visibility. The tool commits all three Parquet files and the card atomically after ensuring the repo exists. The [verified Hugging Face snapshot](https://huggingface.co/datasets/r7yansh/qlora-end-to-end-dataset) contains the dataset card and three Parquet splits (800 train, 100 validation, 100 test). It is currently private and requires access. Hugging Face restricts Dataset Viewer for private repositories to eligible plans. The initial snapshot was uploaded in the signed-in browser; the programmatic client was tested locally with mocked Hub calls.
 
 ### Offline CPU smoke
 
