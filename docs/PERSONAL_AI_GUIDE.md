@@ -144,3 +144,7 @@ python -m src.push_to_hub --data-dir data/clean --repo-id YOUR_HF_NAMESPACE/qlor
 The [existing general-purpose Hugging Face snapshot](https://huggingface.co/datasets/r7yansh/qlora-end-to-end-dataset) is private and requires access. It is separate from the personal training dataset. The upload command is optional and private by default; sign in with the Hub CLI or inject a scoped `HF_TOKEN` and omit `--dry-run` only when you intend to publish to your account. Never upload real personal conversations or a local audit/prediction directory. Use `configs/qlora_config.yaml` for experiments with the original generic data.
 
 References: [Training SFT with TRL](https://huggingface.co/docs/trl/sft_trainer), [NF4 and bitsandbytes](https://huggingface.co/docs/transformers/quantization/bitsandbytes), and [Hub authentication](https://huggingface.co/docs/huggingface_hub/package_reference/authentication).
+
+### Optional: inspect the same examples before cleaning
+
+From the repository root, run `python scripts/make_unclean_demo.py`. This copies the curated synthetic examples to the ignored `notebooks/examples.unclean.local.jsonl` file, adds whitespace and five intentionally bad records, and leaves the source unchanged. This is a reconstructed teaching fixture, not original unreviewed conversations. In the notebook, point `SOURCE` at the new file and run the cleaning cells to see the rejection reasons. Do not feed the dirty copy directly to the trainer.
