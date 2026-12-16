@@ -1,0 +1,6 @@
+-r requirements-smoke.txt
+-r requirements-hub.txt
+trl==1.20.0
+peft==0.22.0
+accelerate==1.16.0
+bitsandbytes==0.48.2
