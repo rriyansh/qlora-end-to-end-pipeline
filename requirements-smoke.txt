@@ -1,0 +1,7 @@
+-r requirements.txt
+numpy==1.26.4
+torch==2.2.2 ; sys_platform == 'darwin' and platform_machine == 'x86_64'
+torch==2.6.0 ; sys_platform != 'darwin' or platform_machine != 'x86_64'
+transformers==4.51.3
+tokenizers==0.21.1
+huggingface_hub==0.30.2
