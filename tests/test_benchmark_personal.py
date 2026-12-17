@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from src.benchmark_personal import RUBRIC, benchmark
+from src.benchmark_personal import RUBRIC, benchmark, count_words
 
 
 def fixture_data():
@@ -80,6 +80,34 @@ def test_human_scores_and_incomplete_prior_reports():
     report["predictions"][0]["base_latency_ms"] = True
     with pytest.raises(ValueError, match="invalid base_latency_ms"):
         benchmark(report, data)
+
+
+@pytest.mark.parametrize("value", [
+    "नमस्ते दुनिया", "Cafe\u0301 de\u0301ja\u0300", "مَرْحَبًا عَالَم", "Don't guess.",
+    "क्\u200dष एक", "école—française",
+])
+def test_word_counter_preserves_multilingual_word_boundaries(value):
+    assert count_words(value) == 2
+
+
+def test_cli_measures_hindi_length_without_counting_matra_as_separators(tmp_path):
+    data = jsonl([{"id": "hindi", "language": "Hindi", "behavior": "short"}])
+    report = {"split": "test", "test_sha256": hashlib.sha256(data).hexdigest(), "predictions": [
+        {"id": "hindi", "base_output": "नमस्ते दुनिया", "adapter_output": "नमस्ते दुनिया फिर"},
+    ]}
+    dataset, evaluation, output = (tmp_path / p for p in ("test.jsonl", "eval.json", "out.json"))
+    dataset.write_bytes(data)
+    evaluation.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+    process = subprocess.run(
+        [sys.executable, "-m", "src.benchmark_personal", "--eval-report", str(evaluation),
+         "--data", str(dataset), "--output", str(output), "--word-limit", "2"],
+        cwd=root, capture_output=True, text=True, timeout=15,
+    )
+    assert process.returncode == 0, process.stderr
+    summary = json.loads(output.read_text())["by_language"]["Hindi"]
+    assert summary["base"]["over_word_budget_rate"] == 0
+    assert summary["adapter"]["over_word_budget_rate"] == 1
 
 
 def test_cli_writes_output_without_overwriting_input(tmp_path):
