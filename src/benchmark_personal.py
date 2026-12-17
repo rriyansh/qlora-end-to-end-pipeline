@@ -9,6 +9,7 @@ import re
 import statistics
 import sys
 import tempfile
+import unicodedata
 
 MODELS = ("base", "adapter")
 RUBRIC = {
@@ -24,7 +25,6 @@ EMOJI = re.compile(
     r"|[0-9#*]\ufe0f?\u20e3"
 )
 QUESTIONS = re.compile(r"[?؟？]+")
-WORDS = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
 MAX_FILE_BYTES = 32 * 1024 * 1024
 
 
@@ -114,6 +114,26 @@ def validate_markers(marker_mapping, rows):
             for identity, terms in marker_mapping.items()}
 
 
+def count_words(text):
+    """Approximate words without splitting a word at combining marks or joiners."""
+    words = 0
+    in_word = False
+    for i, char in enumerate(text):
+        if char.isalnum():
+            if not in_word:
+                words += 1
+            in_word = True
+        elif unicodedata.category(char).startswith("M"):
+            # Vowel signs and diacritics continue a word but cannot start one.
+            continue
+        elif (in_word and char in "'’\u200c\u200d"
+              and i + 1 < len(text) and text[i + 1].isalnum()):
+            continue
+        else:
+            in_word = False
+    return words
+
+
 def measure(row, model, word_limit, markers=None):
     output = row.get(f"{model}_output")
     if not isinstance(output, str):
@@ -129,7 +149,7 @@ def measure(row, model, word_limit, markers=None):
         "emoji": bool(EMOJI.search(output)),
         "questions": len(QUESTIONS.findall(output)),
         "questions_over_one": len(QUESTIONS.findall(output)) > 1,
-        "over_word_budget": len(WORDS.findall(output)) > word_limit,
+        "over_word_budget": count_words(output) > word_limit,
         "unsolicited_context_marker_hit": (
             any(term in output.casefold() for term in markers) if markers else None
         ),
@@ -215,6 +235,7 @@ def benchmark(report, test_data, word_limit=120, marker_mapping=None, review_row
             "question_marks_count_clusters": True,
             "word_budget": word_limit,
             "word_count_is_approximate": True,
+            "word_count_method": "alphanumeric runs; combining marks and internal apostrophes/joiners do not split words",
             "latency_p95_method": "nearest-rank; missing observations excluded",
             "unsolicited_context_markers":
                 "Optional reviewer-supplied literal phrases; not a semantic relevance classifier.",
