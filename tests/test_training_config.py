@@ -34,6 +34,14 @@ def test_config_validates_unknown_keys_wrong_types_and_precision():
         Config.model_validate(raw)
 
 
+@pytest.mark.parametrize("epochs", [float("inf"), float("-inf"), float("nan")])
+def test_training_config_rejects_nonfinite_epochs(epochs):
+    raw = load_config(CONFIG).model_dump()
+    raw["train"]["epochs"] = epochs
+    with pytest.raises(ValidationError, match="epochs"):
+        Config.model_validate(raw)
+
+
 def row(example_id):
     return {"id": example_id, "category": "test", "difficulty": "easy", "messages": [
         {"role": "system", "content": "Respond briefly."},
