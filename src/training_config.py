@@ -55,9 +55,31 @@ class Config(Strict):
     evaluation: Evaluation
 
 
+class UniqueKeyLoader(yaml.SafeLoader):
+    """Reject silently overwritten keys while retaining safe YAML types."""
+
+    def flatten_mapping(self, node):
+        checked = getattr(self, "_checked_mapping_nodes", None)
+        if checked is None:
+            self._checked_mapping_nodes = checked = set()
+        if node not in checked:
+            keys = set()
+            for key_node, _ in node.value:
+                if not isinstance(key_node, yaml.ScalarNode):
+                    continue
+                key = key_node.tag, key_node.value
+                if key in keys:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, f"duplicate configuration key: {key_node.value}", key_node.start_mark,
+                    )
+                keys.add(key)
+            checked.add(node)
+        return super().flatten_mapping(node)
+
+
 def load_config(path):
     try:
-        cfg = Config.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+        cfg = Config.model_validate(yaml.load(Path(path).read_text(encoding="utf-8"), Loader=UniqueKeyLoader))
     except yaml.YAMLError as exc:
         raise ValueError(f"{path}: invalid YAML") from exc
     directories = [Path(name).resolve() for name in (cfg.dataset_dir, cfg.output_dir, cfg.adapter_dir)]

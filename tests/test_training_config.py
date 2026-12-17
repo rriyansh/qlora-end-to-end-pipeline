@@ -4,10 +4,11 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 import src.evaluate as evaluator
-from src.training_config import Config, digest, json_checked, load_config, load_split
+from src.training_config import Config, UniqueKeyLoader, digest, json_checked, load_config, load_split
 from src.train_qlora import main, sft_rows
 
 
@@ -40,6 +41,26 @@ def test_training_config_rejects_nonfinite_epochs(epochs):
     raw["train"]["epochs"] = epochs
     with pytest.raises(ValidationError, match="epochs"):
         Config.model_validate(raw)
+
+
+def test_training_config_rejects_duplicate_yaml_keys(tmp_path):
+    path = tmp_path / "config.yaml"
+    original = CONFIG.read_text(encoding="utf-8")
+    assert "train:\n" in original
+    path.write_text(original.replace("train:\n", "train:\n  batch_size: 999\n", 1), encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid YAML") as failure:
+        load_config(path)
+    assert "duplicate configuration key: batch_size" in str(failure.value.__cause__)
+    path.write_text(original + "\ndataset_dir: another-dataset\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid YAML") as failure:
+        load_config(path)
+    assert "duplicate configuration key: dataset_dir" in str(failure.value.__cause__)
+
+
+def test_config_yaml_still_allows_ordinary_merge_overrides():
+    raw = yaml.load("default: &a {batch_size: 8}\ntrain: {<<: *a, batch_size: 2}\n",
+                    Loader=UniqueKeyLoader)
+    assert raw["train"] == {"batch_size": 2}
 
 
 def row(example_id):
