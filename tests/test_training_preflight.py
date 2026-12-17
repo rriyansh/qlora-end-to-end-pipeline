@@ -48,6 +48,39 @@ def test_preflight_reports_all_splits_without_artifacts(dataset):
     assert not (directory.parent / "adapter_dir").exists()
 
 
+@pytest.mark.parametrize("kind,expected", [
+    ("role", "message 2: expected assistant role"),
+    ("id", "duplicate normalized id"),
+    ("json", "expected valid JSON"),
+    ("encoding", "record must be UTF-8 text"),
+    ("metadata", "language must be a nonblank string"),
+])
+def test_cli_explains_invalid_rows_without_printing_record_contents(dataset, kind, expected):
+    config_path, directory = dataset
+    file = directory / "test.jsonl"
+    row = json.loads(file.read_text(encoding="utf-8"))
+    row["messages"][0]["content"] = "fixture-marker-do-not-print"
+    if kind == "role":
+        row["messages"][1]["role"] = "fixture-marker-do-not-print"
+    if kind == "metadata":
+        row["language"] = ["fixture-marker-do-not-print"]
+    raw = (json.dumps(row) + "\n").encode()
+    if kind == "id":
+        row["id"] = " TEST "
+        raw += (json.dumps(row) + "\n").encode()
+    elif kind == "json":
+        raw = b'{invalid "fixture-marker-do-not-print"}\n'
+    elif kind == "encoding":
+        raw = b"fixture-marker-do-not-print\xff\n"
+    file.write_bytes(raw)
+    result = validate(config_path)
+    assert result.returncode == 1
+    assert f"test.jsonl:{2 if kind == 'id' else 1}: invalid chat record" in result.stderr
+    assert expected in result.stderr
+    assert "fixture-marker-do-not-print" not in result.stderr
+    assert not result.stdout
+
+
 def test_preflight_rejects_leakage_in_held_out_test_split(dataset):
     config_path, directory = dataset
     test_file = directory / "test.jsonl"

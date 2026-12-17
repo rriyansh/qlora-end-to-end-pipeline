@@ -176,6 +176,31 @@ def load_split(config, split):
     return rows
 
 
+def _chat_record(raw, seen_ids):
+    # Keep diagnostics actionable but never interpolate any input values.
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("record must be UTF-8 text") from None
+    try:
+        row = json_checked(text)
+    except (ValueError, RecursionError):
+        raise ValueError("expected valid JSON without duplicate keys or non-finite values") from None
+    if not isinstance(row, dict):
+        raise ValueError("expected a JSON object")
+    for field in ("id", "category", "messages"):
+        if field not in row:
+            raise ValueError(f"missing {field} field")
+    for field in ("id", "category", "group", "language", "behavior"):
+        if field in row and (not isinstance(row[field], str) or not row[field].strip()):
+            raise ValueError(f"{field} must be a nonblank string")
+    identity = normalize_key(row["id"])
+    if identity in seen_ids:
+        raise ValueError("duplicate normalized id")
+    check_messages(row["messages"])
+    return row, identity
+
+
 def load_split_snapshot(config, split):
     """Parse the split and hash the exact bytes consumed in the same pass."""
     if split not in MEANINGFUL_SPLITS:
@@ -187,20 +212,11 @@ def load_split_snapshot(config, split):
         for number, raw in enumerate(stream, 1):
             sha.update(raw)
             try:
-                row = json_checked(raw.decode("utf-8"))
-                identity, category, messages = row["id"], row["category"], row["messages"]
-                if (not isinstance(identity, str) or not identity.strip()
-                        or normalize_key(identity) in ids or not isinstance(category, str)
-                        or not category.strip()):
-                    raise ValueError("invalid or duplicate id or category")
-                for key in ("group", "language", "behavior"):
-                    if key in row and (not isinstance(row[key], str) or not row[key].strip()):
-                        raise ValueError("invalid optional metadata")
-                check_messages(messages)
-                ids.add(normalize_key(identity))
-                rows.append(row)
-            except (KeyError, TypeError, ValueError) as exc:
-                raise ValueError(f"{path}:{number}: invalid chat record") from exc
+                row, identity = _chat_record(raw, ids)
+            except ValueError as exc:
+                raise ValueError(f"{path}:{number}: invalid chat record: {exc}") from None
+            ids.add(identity)
+            rows.append(row)
     if not rows:
         raise ValueError(f"{path}: empty split")
     return rows, sha.hexdigest()
