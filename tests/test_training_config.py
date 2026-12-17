@@ -8,7 +8,7 @@ import yaml
 from pydantic import ValidationError
 
 import src.evaluate as evaluator
-from src.training_config import Config, UniqueKeyLoader, digest, json_checked, load_config, load_split
+from src.training_config import Config, UniqueKeyLoader, digest, json_checked, load_config, load_split, load_split_snapshot
 from src.train_qlora import main, sft_rows
 
 
@@ -82,6 +82,18 @@ def test_split_rejects_role_mismatch_and_duplicates(tmp_path):
     train.write_text(json.dumps(malformed), encoding="utf-8")
     with pytest.raises(ValueError, match="train.jsonl:1"):
         load_split(config, "train")
+
+
+def test_split_snapshot_hashes_original_utf8_and_crlf_bytes(tmp_path):
+    import hashlib
+
+    config = load_config(CONFIG).model_copy(update={"dataset_dir": str(tmp_path)})
+    record = row("test-ñ")
+    raw = (json.dumps(record, ensure_ascii=False) + "\r\n").encode("utf-8")
+    (tmp_path / "test.jsonl").write_bytes(raw)
+    rows, sha = load_split_snapshot(config, "test")
+    assert rows == [record]
+    assert sha == hashlib.sha256(raw).hexdigest()
 
 
 def test_held_out_metrics_are_deterministic_and_keep_json_types():
@@ -169,10 +181,14 @@ def test_evaluation_uses_only_holdout_for_comparison(tmp_path, monkeypatch):
             return cls()
 
     calls = []
+    test_file = data / "test.jsonl"
+    consumed_sha = digest(test_file)
 
     def fake_generate(model, tokenizer, rows, *_):
         assert [item["id"] for item in rows] == ["test"]
         calls.append(model.enabled)
+        if not model.enabled:
+            test_file.write_text(json.dumps(row("updated-after-load")) + "\n", encoding="utf-8")
         return iter([("Seven." if model.enabled else "Six.", 1.25 if model.enabled else 0.75)])
 
     monkeypatch.setitem(sys.modules, "peft", SimpleNamespace(PeftModel=FakePeft))
@@ -183,6 +199,8 @@ def test_evaluation_uses_only_holdout_for_comparison(tmp_path, monkeypatch):
     report = json.loads(output.read_text(encoding="utf-8"))
     assert calls == [False, True]
     assert report["split"] == "test"
+    assert report["test_sha256"] == consumed_sha
+    assert report["test_sha256"] != digest(test_file)
     assert report["overall"]["delta"]["exact_match"] == 1
     assert report["predictions"][0]["base_latency_ms"] == 0.75
     assert report["predictions"][0]["adapter_latency_ms"] == 1.25

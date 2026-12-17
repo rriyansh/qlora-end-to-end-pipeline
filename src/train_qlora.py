@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from src.training_config import assert_disjoint, digest, load_config, load_split, write_json
+from src.training_config import assert_disjoint, load_config, load_split, load_split_snapshot, write_json
 
 
 def dry_run(cfg, train, validation):
@@ -86,7 +86,7 @@ def sft_rows(tokenizer, rows, max_length):
     return Dataset.from_list(items)
 
 
-def train_model(cfg, train, validation, resume):
+def train_model(cfg, train, validation, resume, *, dataset_sha256):
     import torch
 
     if not torch.cuda.is_available():
@@ -103,8 +103,7 @@ def train_model(cfg, train, validation, resume):
     run_dir, adapter_dir = Path(cfg.output_dir), Path(cfg.adapter_dir)
     manifest = {"model_id": cfg.model.id, "model_revision": revision,
                 "config": cfg.model_dump(mode="json"),
-                "dataset_sha256": {name: digest(Path(cfg.dataset_dir) / f"{name}.jsonl")
-                                   for name in ("train", "validation")}}
+                "dataset_sha256": dataset_sha256}
     manifest_file = run_dir / "provenance.json"
     if resume:
         checkpoint = Path(resume).resolve()
@@ -169,14 +168,16 @@ def main(argv=None):
             counts = ", ".join(f"{name}={len(rows)}" for name, rows in splits.items())
             print(f"Training data validated: {counts}")
             return 0
-        train, validation = (load_split(cfg, name) for name in ("train", "validation"))
+        train, train_sha = load_split_snapshot(cfg, "train")
+        validation, validation_sha = load_split_snapshot(cfg, "validation")
         assert_disjoint({"train": train, "validation": validation})
         if args.dry_run:
             if args.resume_from_checkpoint:
                 raise ValueError("--dry-run cannot resume training")
             dry_run(cfg, train, validation)
         else:
-            train_model(cfg, train, validation, args.resume_from_checkpoint)
+            train_model(cfg, train, validation, args.resume_from_checkpoint,
+                        dataset_sha256={"train": train_sha, "validation": validation_sha})
     except (OSError, ValueError, RuntimeError, ImportError) as exc:
         print(f"Training failed: {exc}", file=sys.stderr)
         return 1

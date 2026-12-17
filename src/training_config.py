@@ -167,14 +167,22 @@ def assert_disjoint(splits, *, unique_prompts=False):
 
 
 def load_split(config, split):
+    rows, _ = load_split_snapshot(config, split)
+    return rows
+
+
+def load_split_snapshot(config, split):
+    """Parse the split and hash the exact bytes consumed in the same pass."""
     if split not in MEANINGFUL_SPLITS:
         raise ValueError(f"unknown split: {split}")
     path = Path(config.dataset_dir) / f"{split}.jsonl"
     rows, ids = [], set()
-    with path.open(encoding="utf-8") as stream:
-        for number, line in enumerate(stream, 1):
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for number, raw in enumerate(stream, 1):
+            sha.update(raw)
             try:
-                row = json_checked(line)
+                row = json_checked(raw.decode("utf-8"))
                 identity, category, messages = row["id"], row["category"], row["messages"]
                 if (not isinstance(identity, str) or not identity.strip()
                         or normalize_key(identity) in ids or not isinstance(category, str)
@@ -190,7 +198,8 @@ def load_split(config, split):
                 raise ValueError(f"{path}:{number}: invalid chat record") from exc
     if not rows:
         raise ValueError(f"{path}: empty split")
-    return rows
+    return rows, sha.hexdigest()
+
 
 def write_json(path, payload):
     path = Path(path)
