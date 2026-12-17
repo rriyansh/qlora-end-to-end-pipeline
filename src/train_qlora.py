@@ -170,7 +170,10 @@ def main(argv=None):
             return 0
         train, train_sha = load_split_snapshot(cfg, "train")
         validation, validation_sha = load_split_snapshot(cfg, "validation")
-        assert_disjoint({"train": train, "validation": validation})
+        splits = {"train": train, "validation": validation}
+        if not args.dry_run:
+            splits["test"] = load_split(cfg, "test")
+        assert_disjoint(splits)
         if args.dry_run:
             if args.resume_from_checkpoint:
                 raise ValueError("--dry-run cannot resume training")

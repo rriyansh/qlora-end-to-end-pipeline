@@ -6,6 +6,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+import src.train_qlora as training
+from src.training_config import digest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,6 +58,35 @@ def test_preflight_rejects_leakage_in_held_out_test_split(dataset):
     assert result.returncode == 1
     assert "normalized prompt overlap: train and test" in result.stderr
     assert not result.stdout
+
+
+def test_fit_validates_holdout_before_any_training_work(dataset, monkeypatch, capsys):
+    config, directory = dataset
+    called = []
+
+    def fake_train(cfg, train, validation, resume, *, dataset_sha256):
+        called.append(([r["id"] for r in train], [r["id"] for r in validation], dataset_sha256))
+
+    monkeypatch.setattr(training, "train_model", fake_train)
+    arguments = ["--config", str(config)]
+    assert training.main(arguments) == 0
+    assert called == [(["train"], ["validation"], {
+        split: digest(directory / f"{split}.jsonl") for split in ("train", "validation")
+    })]
+    called.clear()
+
+    test_file = directory / "test.jsonl"
+    row = json.loads(test_file.read_text(encoding="utf-8"))
+    row["messages"][0]["content"] = " explain  TRAIN "
+    test_file.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    assert training.main(arguments) == 1
+    assert "normalized prompt overlap: train and test" in capsys.readouterr().err
+    assert not called
+
+    test_file.unlink()
+    assert training.main(arguments) == 1
+    assert "test.jsonl" in capsys.readouterr().err
+    assert not called
 
 
 def test_preflight_rejects_other_modes_and_resume(dataset):
