@@ -57,6 +57,41 @@ def test_training_config_rejects_duplicate_yaml_keys(tmp_path):
     assert "duplicate configuration key: dataset_dir" in str(failure.value.__cause__)
 
 
+@pytest.mark.parametrize("outer,inner", [
+    ("dataset_dir", "output_dir"), ("output_dir", "dataset_dir"),
+    ("dataset_dir", "adapter_dir"), ("adapter_dir", "dataset_dir"),
+    ("output_dir", "adapter_dir"), ("adapter_dir", "output_dir"),
+])
+def test_config_rejects_nested_dataset_and_artifact_directories(tmp_path, outer, inner):
+    raw = load_config(CONFIG).model_dump()
+    raw.update({key: str(tmp_path / key) for key in ("dataset_dir", "output_dir", "adapter_dir")})
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    assert load_config(path).adapter_dir == raw["adapter_dir"]
+    raw[inner] = str(Path(raw[outer]) / "child")
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="distinct, non-overlapping") as failure:
+        load_config(path)
+    assert outer in str(failure.value) and inner in str(failure.value)
+
+
+def test_config_checks_overlap_after_resolving_symlinks(tmp_path):
+    raw = load_config(CONFIG).model_dump()
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(dataset, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable")
+    raw.update(dataset_dir=str(dataset), output_dir=str(tmp_path / "run"),
+               adapter_dir=str(alias / "adapter"))
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="dataset_dir and adapter_dir"):
+        load_config(path)
+
+
 def test_config_yaml_still_allows_ordinary_merge_overrides():
     raw = yaml.load("default: &a {batch_size: 8}\ntrain: {<<: *a, batch_size: 2}\n",
                     Loader=UniqueKeyLoader)

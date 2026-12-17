@@ -1,6 +1,7 @@
 """Strict fit/evaluation configuration and local artifact I/O."""
 
 import hashlib
+from itertools import combinations
 import json
 import math
 import re
@@ -82,9 +83,13 @@ def load_config(path):
         cfg = Config.model_validate(yaml.load(Path(path).read_text(encoding="utf-8"), Loader=UniqueKeyLoader))
     except yaml.YAMLError as exc:
         raise ValueError(f"{path}: invalid YAML") from exc
-    directories = [Path(name).resolve() for name in (cfg.dataset_dir, cfg.output_dir, cfg.adapter_dir)]
-    if len(set(directories)) != len(directories):
-        raise ValueError("dataset_dir, output_dir and adapter_dir must be distinct")
+    directories = {
+        field: Path(getattr(cfg, field)).resolve()
+        for field in ("dataset_dir", "output_dir", "adapter_dir")
+    }
+    for (left, a), (right, b) in combinations(directories.items(), 2):
+        if a.is_relative_to(b) or b.is_relative_to(a):
+            raise ValueError(f"{left} and {right} must be distinct, non-overlapping directories")
     return cfg
 
 
