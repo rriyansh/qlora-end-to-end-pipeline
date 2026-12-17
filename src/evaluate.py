@@ -9,7 +9,7 @@ import sys
 from time import perf_counter
 import unicodedata
 
-from src.training_config import assert_disjoint, digest, json_checked, load_config, load_split, write_json
+from src.training_config import assert_disjoint, digest, json_checked, load_config, load_split_snapshot, write_json
 from src.train_qlora import load_quantized
 
 
@@ -111,13 +111,12 @@ def evaluate(cfg, adapter, destination):
     revision = meta["model_revision"]
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Adapter provenance must specify an immutable model revision")
-    rows = load_split(cfg, "test")
+    rows, test_sha = load_split_snapshot(cfg, "test")
     splits = {"test": rows}
     for split in ("train", "validation"):
-        path = Path(cfg.dataset_dir) / f"{split}.jsonl"
-        if digest(path) != meta["dataset_sha256"][split]:
+        splits[split], split_sha = load_split_snapshot(cfg, split)
+        if split_sha != meta["dataset_sha256"][split]:
             raise ValueError(f"{split} data drifted since training")
-        splits[split] = load_split(cfg, split)
     assert_disjoint(splits)
     # Check the safe-format weights before invoking PEFT; never allow a .bin fallback.
     adapter_sha = digest(adapter / "adapter_model.safetensors")
@@ -145,7 +144,7 @@ def evaluate(cfg, adapter, destination):
 
     report = {"split": "test", "base_model": cfg.model.id, "base_revision": revision,
               "adapter_sha256": adapter_sha,
-              "test_sha256": digest(Path(cfg.dataset_dir) / "test.jsonl"),
+              "test_sha256": test_sha,
               "generation": {"strategy": "greedy", "max_new_tokens": cfg.evaluation.max_new_tokens,
                              "latency_scope": "tokenization, inference, decoding; CUDA synchronized",
                              "latency_order": "all base, then all adapter; no warm-up or interleaving"},
