@@ -100,6 +100,18 @@ def test_train_validates_assistant_boundaries():
         sft_rows(tokenizer, [row("A")], 2)
 
 
+@pytest.mark.parametrize("payload", [
+    '{}', '[]', '{"model_id":"a","model_id":"b"}',
+    '{"model_id":"a","config":{"model":{"compute_dtype":"float16"}},'
+    '"model_revision":"pin","dataset_sha256":{"train":"short","validation":"short"}}',
+])
+def test_adapter_provenance_rejects_malformed_metadata(tmp_path, payload):
+    path = tmp_path / "provenance.json"
+    path.write_text(payload, encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid adapter provenance"):
+        evaluator.load_provenance(path)
+
+
 def test_evaluation_uses_only_holdout_for_comparison(tmp_path, monkeypatch):
     from contextlib import contextmanager
 

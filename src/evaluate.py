@@ -77,6 +77,25 @@ def generate(model, tokenizer, rows, max_length, max_new_tokens):
         yield result, (perf_counter() - started) * 1000
 
 
+def load_provenance(path):
+    try:
+        meta = json_checked(path.read_text(encoding="utf-8"))
+        model_id = meta["model_id"]
+        dtype = meta["config"]["model"]["compute_dtype"]
+        revision = meta["model_revision"]
+        digests = meta["dataset_sha256"]
+        if (not isinstance(model_id, str) or not model_id.strip()
+                or dtype not in ("float16", "bfloat16")
+                or not isinstance(revision, str)
+                or any(not isinstance(digests[split], str)
+                       or not re.fullmatch(r"[0-9a-f]{64}", digests[split])
+                       for split in ("train", "validation"))):
+            raise ValueError("malformed provenance fields")
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ValueError(f"{path}: invalid adapter provenance") from exc
+    return meta
+
+
 def evaluate(cfg, adapter, destination):
     from peft import PeftModel
 
@@ -85,7 +104,7 @@ def evaluate(cfg, adapter, destination):
     if any(destination.resolve().is_relative_to(root.resolve())
            for root in (adapter, Path(cfg.dataset_dir))):
         raise ValueError("report must be outside the adapter and dataset directories")
-    meta = json.loads((adapter / "provenance.json").read_text(encoding="utf-8"))
+    meta = load_provenance(adapter / "provenance.json")
     if (meta["model_id"] != cfg.model.id or
             meta["config"]["model"]["compute_dtype"] != cfg.model.compute_dtype):
         raise ValueError("Evaluation base model/dtype differs from adapter provenance")
