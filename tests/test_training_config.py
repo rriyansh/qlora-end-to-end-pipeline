@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 import src.evaluate as evaluator
-from src.training_config import Config, digest, load_config, load_split
+from src.training_config import Config, digest, json_checked, load_config, load_split
 from src.train_qlora import main, sft_rows
 
 
@@ -64,6 +64,16 @@ def test_held_out_metrics_are_deterministic_and_keep_json_types():
     metrics = evaluator.summarize([evaluator.score("plain", "plain"), evaluator.score('{"a":1}', "{}")])
     assert metrics["exact_match"] == {"mean": 0.5, "n": 2}
     assert metrics["json_exact_match"]["n"] == 1
+
+
+@pytest.mark.parametrize("prediction", [
+    '{"value":0,"value":1}', '{"value":NaN}', '{"value":1e9999}', '{"items":[-1e9999]}',
+])
+def test_structured_evaluation_rejects_ambiguous_or_nonfinite_json(prediction):
+    with pytest.raises(ValueError):
+        json_checked(prediction)
+    assert evaluator.score('{"value":1}', prediction)["valid_json"] == 0
+    assert evaluator.score('{"value":1}', prediction)["json_exact_match"] == 0
 
 
 def test_train_validates_assistant_boundaries():

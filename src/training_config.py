@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import re
 import unicodedata
 from pathlib import Path
@@ -90,7 +91,13 @@ def json_checked(text):
     def bad_number(_):
         raise ValueError("non-finite JSON number")
 
-    return json.loads(text, object_pairs_hook=pairs, parse_constant=bad_number)
+    def finite_float(raw):
+        value = float(raw)
+        if not math.isfinite(value):
+            bad_number(raw)
+        return value
+
+    return json.loads(text, object_pairs_hook=pairs, parse_constant=bad_number, parse_float=finite_float)
 
 
 def normalize_key(value):

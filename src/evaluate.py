@@ -9,7 +9,7 @@ import sys
 from time import perf_counter
 import unicodedata
 
-from src.training_config import assert_disjoint, digest, load_config, load_split, write_json
+from src.training_config import assert_disjoint, digest, json_checked, load_config, load_split, write_json
 from src.train_qlora import load_quantized
 
 
@@ -19,7 +19,7 @@ def normalize(value):
 
 def is_structured(value):
     try:
-        return isinstance(json.loads(value), (list, dict))
+        return isinstance(json_checked(value), (list, dict))
     except ValueError:
         return False
 
@@ -35,7 +35,7 @@ def score(reference, prediction):
         result["valid_json"] = float(valid)
         # Unlike direct dict comparison, serialization distinguishes true from 1.
         result["json_exact_match"] = float(valid and
-            json.dumps(json.loads(reference), sort_keys=True) == json.dumps(json.loads(prediction), sort_keys=True))
+            json.dumps(json_checked(reference), sort_keys=True) == json.dumps(json_checked(prediction), sort_keys=True))
     return result
 
 
