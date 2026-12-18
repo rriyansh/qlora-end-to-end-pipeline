@@ -26,3 +26,14 @@ python -m src.train_qlora --config configs/qlora_config.yaml --validate-data
 ```
 
 Use your personal training YAML instead if it points to a different dataset directory. This checks the YAML and the chat records in all three splits, detects ID and prompt overlap and scenario groups shared across splits, and prints the row counts. It performs no downloads, writes, tokenization, or model calls, and does not require PyTorch or CUDA. A passing result is not a training smoke test; use `--dry-run` separately for that.
+
+
+### Interpret held-out scores
+
+For object or array responses, `exact_match` ignores JSON formatting and
+object key order, but not changes to value types, string case, or spaces
+inside a string. For example, `{"sku":"ABC"}` is not an exact match for
+`{"sku":"abc"}`. `valid_json` only checks whether the prediction is a valid
+JSON object or array; it does not establish that the fields are correct.
+`token_f1` is a token-overlap signal, not a replacement for checking the
+values or reviewing the answer.

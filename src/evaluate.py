@@ -17,25 +17,38 @@ def normalize(value):
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
-def is_structured(value):
+def parse_structure(value):
     try:
-        return isinstance(json_checked(value), (list, dict))
+        parsed = json_checked(value)
     except ValueError:
-        return False
+        return None
+    return parsed if isinstance(parsed, (dict, list)) else None
+
+
+def is_structured(value):
+    return parse_structure(value) is not None
 
 
 def score(reference, prediction):
-    ref, pred = normalize(reference), normalize(prediction)
+    reference_json = parse_structure(reference)
+    if reference_json is not None:
+        prediction_json = parse_structure(prediction)
+        # Canonical JSON ignores formatting and key order without folding
+        # case or spaces inside values (which can change structured answers).
+        ref = json.dumps(reference_json, sort_keys=True, ensure_ascii=False)
+        pred = (json.dumps(prediction_json, sort_keys=True, ensure_ascii=False)
+                if prediction_json is not None else prediction)
+    else:
+        ref, pred = normalize(reference), normalize(prediction)
+
     a, b = (Counter(re.findall(r"\w+|[^\w\s]", x)) for x in (ref, pred))
     overlap = sum((a & b).values())
     denom = sum(a.values()) + sum(b.values())
-    result = {"exact_match": float(ref == pred), "token_f1": 2 * overlap / denom if denom else 1.0}
-    if is_structured(reference):
-        valid = is_structured(prediction)
-        result["valid_json"] = float(valid)
-        # Unlike direct dict comparison, serialization distinguishes true from 1.
-        result["json_exact_match"] = float(valid and
-            json.dumps(json_checked(reference), sort_keys=True) == json.dumps(json_checked(prediction), sort_keys=True))
+    exact = ref == pred and (reference_json is None or prediction_json is not None)
+    result = {"exact_match": float(exact), "token_f1": 2 * overlap / denom if denom else 1.0}
+    if reference_json is not None:
+        result["valid_json"] = float(prediction_json is not None)
+        result["json_exact_match"] = float(exact)
     return result
 
 
